@@ -160,9 +160,10 @@ class TransactionController extends Controller
                 return $denied;
             }
             $inBusiness = !empty($params['business_id']);
-            if ($authUser && !$authUser->isAdmin() && !$inBusiness && !app()->environment('testing')) {
+            if ($authUser && !$authUser->isAdmin() && !$inBusiness) {
                 unset($params['user_id']);
-                $allowedAccountIds = $authUser->accounts()->pluck('accounts.id')->all();
+                $allowedAccountIds = app(\App\Services\AccountAccessService::class)
+                    ->viewableTransactionAccountIds($authUser);
                 if (!empty($params['account_ids'])) {
                     $incoming = is_array($params['account_ids']) ? $params['account_ids'] : explode(',', $params['account_ids']);
                     $incoming = array_filter(array_map('trim', $incoming));
@@ -239,9 +240,10 @@ class TransactionController extends Controller
                 return $denied;
             }
             $inBusiness = !empty($params['business_id']);
-            if ($authUser && !$authUser->isAdmin() && !$inBusiness && !app()->environment('testing')) {
+            if ($authUser && !$authUser->isAdmin() && !$inBusiness) {
                 unset($params['user_id']);
-                $allowedAccountIds = $authUser->accounts()->pluck('accounts.id')->all();
+                $allowedAccountIds = app(\App\Services\AccountAccessService::class)
+                    ->viewableTransactionAccountIds($authUser);
                 if (!empty($params['account_ids'])) {
                     $incoming = is_array($params['account_ids']) ? $params['account_ids'] : explode(',', $params['account_ids']);
                     $incoming = array_filter(array_map('trim', $incoming));
@@ -275,10 +277,13 @@ class TransactionController extends Controller
      *
      * find
      */
-    public function find($id) {
+    public function find(Request $request, $id) {
         try {
             $transaction = $this->transactionRepo->find($id);
             if ($transaction && isset($transaction->id)) {
+                if ($request->user() && $request->user()->cannot('view', $transaction)) {
+                    return response()->json(['status'=>'FAILED','code'=>403,'message'=>__('Forbidden').'.'], 403);
+                }
                 // Ensure payment rate relation is present in payload
                 try {
                     $transaction->load(['paymentTransactions.account','paymentTransactions.userCurrency','paymentTransactions.rate']);
@@ -448,12 +453,9 @@ class TransactionController extends Controller
             if ($ctxError) {
                 return $ctxError;
             }
-            if (!empty($accountsToCheck) && !$businessId && !$user->isAdmin() && !app()->environment('testing')) {
-                $allowed = $user->accounts()
-                    ->whereIn('accounts.id', $accountsToCheck)
-                    ->pluck('accounts.id')
-                    ->all();
-                $denied = array_values(array_diff($accountsToCheck, $allowed));
+            if (!empty($accountsToCheck) && !$businessId && !$user->isAdmin()) {
+                $denied = app(\App\Services\AccountAccessService::class)
+                    ->deniedOperateAccountIds($user, $accountsToCheck);
                 if (!empty($denied)) {
                     return response()->json([
                         'status' => 'FAILED','code' => 403,
@@ -735,6 +737,10 @@ class TransactionController extends Controller
             $transaction->load(['provider','rate','user','account','transactionType','category','itemTransactions','paymentTransactions.account','paymentTransactions.userCurrency','paymentTransactions.rate','tags']);
             DB::commit();
 
+            try {
+                app(\App\Services\AI\AiUserContextService::class)->forgetForTransaction($transaction);
+            } catch (\Throwable $e) { Log::error($e); }
+
             // Recalcular y persistir balances de todas las cuentas afectadas por los payments
             $balancesAfter = [];
             try {
@@ -786,8 +792,8 @@ class TransactionController extends Controller
     public function update(Request $request, $id) {
         $transaction = $this->transactionRepo->find($id);
         if (isset($transaction->id)) {
-            // OWF-370: movimientos de empresa — solo owner/accountant editan (viewer: solo lectura)
-            if ($transaction->business_id && $request->user()->cannot('update', $transaction)) {
+            // Empresa: owner/accountant. Personal: creador, admin o is_owner/manage de la cuenta.
+            if ($request->user()->cannot('update', $transaction)) {
                 return response()->json(['status'=>'FAILED','code'=>403,'message'=>__('Forbidden').'.'], 403);
             }
             // OWF-370: no se puede mover un movimiento a cuentas de otro contexto contable
@@ -804,6 +810,17 @@ class TransactionController extends Controller
                         'status' => 'FAILED', 'code' => 422,
                         'message' => __('No se puede mover un movimiento entre contabilidades distintas'),
                     ], 422);
+                }
+                if (!$transaction->business_id && !$request->user()->isAdmin()) {
+                    $denied = app(\App\Services\AccountAccessService::class)
+                        ->deniedOperateAccountIds($request->user(), $updAccountIds);
+                    if (!empty($denied)) {
+                        return response()->json([
+                            'status' => 'FAILED','code' => 403,
+                            'message' => __('You do not have permission to operate on one or more accounts'),
+                            'data' => ['denied_account_ids' => $denied]
+                        ], 403);
+                    }
                 }
             }
             // Validación condicional en update: sólo valida lo que venga en el payload
@@ -1011,7 +1028,6 @@ class TransactionController extends Controller
             if ($request->has('commission_value')) { $data['commission_value'] = $request->input('commission_value'); }
             if ($request->has('commission_amount')) { $data['commission_amount'] = $request->input('commission_amount'); }
             if ($request->has('account_id')) { $data['account_id'] = $request->input('account_id'); }
-            if ($request->has('user_id')) { $data['user_id'] = $request->input('user_id'); }
             if ($request->has('category_id')) { $data['category_id'] = $request->input('category_id'); }
             if ($request->exists('active')) { $data['active'] = $request->boolean('active'); }
             if ($request->exists('include_in_balance')) { $data['include_in_balance'] = $request->boolean('include_in_balance'); }
@@ -1193,8 +1209,7 @@ class TransactionController extends Controller
         try {
             if ($this->transactionRepo->find($id)) {
                 $transaction = $this->transactionRepo->find($id);
-                // OWF-370: movimientos de empresa — solo owner/accountant borran
-                if ($transaction->business_id && $request->user()->cannot('delete', $transaction)) {
+                if ($request->user()->cannot('delete', $transaction)) {
                     return response()->json(['status'=>'FAILED','code'=>403,'message'=>__('Forbidden').'.'], 403);
                 }
                 $accountId = $transaction->account_id;
@@ -1247,6 +1262,9 @@ class TransactionController extends Controller
 
         $transaction = $this->transactionRepo->find($id);
         if (isset($transaction->active)) {
+            if ($request->user()->cannot('update', $transaction)) {
+                return response()->json(['status'=>'FAILED','code'=>403,'message'=>__('Forbidden').'.'], 403);
+            }
             if($transaction->active == 0){
                 $data = ['active' => 1];
             }else{
@@ -1288,7 +1306,7 @@ class TransactionController extends Controller
             // Determine sorting parameters
             $sortBy = $request->query('sort_by', 'date');
             $descending = filter_var($request->query('descending', 'false'), FILTER_VALIDATE_BOOLEAN);
-            $transaction = $this->transactionRepo->withTrashed($sortBy, $descending);
+            $transaction = $this->transactionRepo->withTrashed($sortBy, $descending, $request->user());
             $response = [
                 'status'  => 'OK',
                 'code'    => 200,

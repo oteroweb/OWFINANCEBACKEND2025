@@ -18,6 +18,7 @@ class TransactionPeriodTest extends TestCase
     public function test_filter_by_iso_week()
     {
         $account = Account::factory()->create();
+        $this->attachOwnedAccount($account);
         // Semana ISO 37 del 2025: empieza 2025-09-08 (lunes) termina 2025-09-14 (domingo)
         $week = 37; $year = 2025;
         $monday = Carbon::now()->setISODate($year, $week)->startOfWeek();
@@ -47,6 +48,7 @@ class TransactionPeriodTest extends TestCase
     public function test_filter_by_fortnight_first_and_second()
     {
         $account = Account::factory()->create();
+        $this->attachOwnedAccount($account);
         $year = 2025; $month = 9; // Septiembre 2025
 
         // Quincena 1 (1-15)

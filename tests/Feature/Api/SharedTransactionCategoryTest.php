@@ -23,7 +23,9 @@ class SharedTransactionCategoryTest extends TestCase
     private function makeAccount(): Account
     {
         $currency = Currency::factory()->create(['code' => 'USD']);
-        return Account::factory()->create(['currency_id' => $currency->id]);
+        $account = Account::factory()->create(['currency_id' => $currency->id]);
+        $this->attachOwnedAccount($account);
+        return $account;
     }
 
     private function makeType(string $slug = 'expense'): TransactionType

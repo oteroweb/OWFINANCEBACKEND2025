@@ -5,7 +5,12 @@ namespace App\Providers;
 use Illuminate\Support\ServiceProvider;
 use App\Models\User;
 use App\Services\CategoryTreeInitializer;
+use App\Models\Entities\Account;
+use App\Models\Entities\Debt;
+use App\Models\Entities\Dream;
+use App\Models\Entities\Jar;
 use App\Models\Entities\Transaction;
+use App\Observers\AiUserContextObserver;
 use App\Observers\TransactionObserver;
 use App\Observers\UserObserver;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -40,6 +45,11 @@ class AppServiceProvider extends ServiceProvider
     // Observers
     Transaction::observe(TransactionObserver::class);
     User::observe(UserObserver::class);
+    Transaction::observe(AiUserContextObserver::class);
+    Account::observe(AiUserContextObserver::class);
+    Debt::observe(AiUserContextObserver::class);
+    Dream::observe(AiUserContextObserver::class);
+    Jar::observe(AiUserContextObserver::class);
 
         // Rate limiters for AI routes
         // Layer 1: IP throttle (60 req/min per IP)

@@ -45,7 +45,9 @@ class CompositeTransactionTest extends TestCase
             ? Currency::find($currencyId)
             : Currency::factory()->create(['code' => 'USD']);
 
-        return Account::factory()->create(['currency_id' => $currency->id]);
+        $account = Account::factory()->create(['currency_id' => $currency->id]);
+        $this->attachOwnedAccount($account);
+        return $account;
     }
 
     private function makeType(string $slug = 'expense'): TransactionType
@@ -216,6 +218,7 @@ class CompositeTransactionTest extends TestCase
         // Cuenta en VES (bolívares)
         $currencyVes = Currency::factory()->create(['code' => 'VES']);
         $account     = Account::factory()->create(['currency_id' => $currencyVes->id]);
+        $this->attachOwnedAccount($account);
         $type        = $this->makeType();
         $catAlim     = $this->makeCategory('Alimentos');
         $catHome     = $this->makeCategory('Hogar');
@@ -284,6 +287,7 @@ class CompositeTransactionTest extends TestCase
         $user        = User::factory()->create();
         $currencyEur = Currency::factory()->create(['code' => 'EUR']);
         $account     = Account::factory()->create(['currency_id' => $currencyEur->id]);
+        $this->attachOwnedAccount($account, $user);
         $type        = $this->makeType();
         $catAlim     = $this->makeCategory('Alimentos');
 
@@ -334,6 +338,8 @@ class CompositeTransactionTest extends TestCase
         $currencyUsd = Currency::factory()->create(['code' => 'USD']);
         $account1    = Account::factory()->create(['currency_id' => $currencyUsd->id, 'name' => 'BBVA']);
         $account2    = Account::factory()->create(['currency_id' => $currencyUsd->id, 'name' => 'Efectivo']);
+        $this->attachOwnedAccount($account1);
+        $this->attachOwnedAccount($account2);
         $type        = $this->makeType();
         $catAlim     = $this->makeCategory('Alimentos');
         $catHome     = $this->makeCategory('Hogar');
@@ -392,6 +398,8 @@ class CompositeTransactionTest extends TestCase
         $accountUsd = Account::factory()->create(['currency_id' => $currencyUsd->id]);
         // Cuenta 2 en VES (efectivo local)
         $accountVes = Account::factory()->create(['currency_id' => $currencyVes->id]);
+        $this->attachOwnedAccount($accountUsd, $user);
+        $this->attachOwnedAccount($accountVes, $user);
 
         $type    = $this->makeType();
         $catAlim = $this->makeCategory('Alimentos');
@@ -624,6 +632,8 @@ class CompositeTransactionTest extends TestCase
         $currencyUsd = Currency::factory()->create(['code' => 'USD']);
         $account1    = Account::factory()->create(['currency_id' => $currencyUsd->id]);
         $account2    = Account::factory()->create(['currency_id' => $currencyUsd->id]);
+        $this->attachOwnedAccount($account1);
+        $this->attachOwnedAccount($account2);
         $type        = $this->makeType('transfer');
 
         $payload = [

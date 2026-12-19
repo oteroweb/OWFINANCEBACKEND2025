@@ -23,10 +23,14 @@ class PaymentTaxTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function makeAccount(): Account
+    private function makeAccount(?User $user = null): Account
     {
         $currency = Currency::factory()->create(['code' => 'USD']);
-        return Account::factory()->create(['currency_id' => $currency->id]);
+        $account = Account::factory()->create(['currency_id' => $currency->id]);
+        if ($user) {
+            $this->attachOwnedAccount($account, $user);
+        }
+        return $account;
     }
 
     private function makeType(): TransactionType
@@ -36,10 +40,10 @@ class PaymentTaxTest extends TestCase
 
     public function test_payment_with_tax_id_persists_tax_breakdown(): void
     {
-        $account = $this->makeAccount();
+        $user = User::factory()->create();
+        $account = $this->makeAccount($user);
         $type = $this->makeType();
         $tax = Tax::factory()->create(['name' => 'IGTF', 'percent' => 3, 'applies_to' => 'payment']);
-        $user = User::factory()->create();
         Sanctum::actingAs($user, ['*']);
 
         // 100 base + 3% IGTF = 103 final (ya horneado, mismo criterio que items)
@@ -61,10 +65,11 @@ class PaymentTaxTest extends TestCase
 
     public function test_payment_tax_not_applicable_to_payments_returns_422(): void
     {
-        $account = $this->makeAccount();
+        $user = User::factory()->create();
+        $account = $this->makeAccount($user);
         $type = $this->makeType();
         $tax = Tax::factory()->create(['name' => 'IVA', 'percent' => 16, 'applies_to' => 'item']);
-        Sanctum::actingAs(User::factory()->create(), ['*']);
+        Sanctum::actingAs($user, ['*']);
 
         $res = $this->postJson('/api/v1/transactions/', [
             'name' => 'Pago inválido', 'amount' => 100.00, 'date' => now()->format('Y-m-d H:i:s'),
@@ -78,9 +83,10 @@ class PaymentTaxTest extends TestCase
 
     public function test_payment_without_tax_id_still_works(): void
     {
-        $account = $this->makeAccount();
+        $user = User::factory()->create();
+        $account = $this->makeAccount($user);
         $type = $this->makeType();
-        Sanctum::actingAs(User::factory()->create(), ['*']);
+        Sanctum::actingAs($user, ['*']);
 
         $res = $this->postJson('/api/v1/transactions/', [
             'name' => 'Pago normal', 'amount' => 50.00, 'date' => now()->format('Y-m-d H:i:s'),
@@ -94,11 +100,12 @@ class PaymentTaxTest extends TestCase
 
     public function test_update_replaces_tax_breakdown_and_cleans_old_rows(): void
     {
-        $account = $this->makeAccount();
+        $user = User::factory()->create();
+        $account = $this->makeAccount($user);
         $type = $this->makeType();
         $igtf = Tax::factory()->create(['name' => 'IGTF', 'percent' => 3, 'applies_to' => 'payment']);
         $pagomovil = Tax::factory()->create(['name' => 'Pago Móvil', 'percent' => 0.3, 'applies_to' => 'payment']);
-        Sanctum::actingAs(User::factory()->create(), ['*']);
+        Sanctum::actingAs($user, ['*']);
 
         $created = $this->postJson('/api/v1/transactions/', [
             'name' => 'Pago con impuesto', 'amount' => 103.00, 'date' => now()->format('Y-m-d H:i:s'),
