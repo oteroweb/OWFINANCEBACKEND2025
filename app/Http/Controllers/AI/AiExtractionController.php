@@ -5,8 +5,10 @@ namespace App\Http\Controllers\AI;
 use App\Http\Controllers\Controller;
 use App\Models\Entities\AiExtraction;
 use App\Models\Entities\AiUsageLog;
+use App\Models\Entities\Business;
 use App\Models\Entities\Provider;
 use App\Models\Entities\UserCurrency;
+use App\Services\AccountAccessService;
 use App\Services\AI\AiProviderFactory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -24,6 +26,7 @@ class AiExtractionController extends Controller
             'image'      => 'nullable|string',
             'audio'      => 'nullable|string',
             'audio_mime' => 'nullable|string|max:50',
+            'business_id'=> 'nullable|integer|exists:businesses,id',
         ]);
 
         if (empty($validated['input']) && empty($validated['audio']) && empty($validated['image'])) {
@@ -32,6 +35,13 @@ class AiExtractionController extends Controller
 
         $user    = $request->user();
         $startMs = now()->valueOf();
+        $businessId = isset($validated['business_id']) ? (int) $validated['business_id'] : null;
+        if ($businessId) {
+            $business = Business::find($businessId);
+            if (!$business || $user->cannot('view', $business)) {
+                return response()->json(['error' => 'Forbidden'], 403);
+            }
+        }
 
         $transcribedFrom = null;
         if ($validated['source'] === 'voice' && !empty($validated['audio']) && empty($validated['input'])) {
@@ -47,9 +57,9 @@ class AiExtractionController extends Controller
             }
         }
 
-        // OWF-319 (capa 1): cuentas del usuario, usadas tanto para que el modelo intente
-        // resolver la cuenta mencionada como para el fallback determinístico en PHP.
-        $accounts = $user->accounts()->with('currency')->get();
+        // OWF-319 (capa 1): cuentas operables del usuario (excluye view_balance/view_full
+        // y, en contexto personal, las cuentas de empresa).
+        $accounts = app(AccountAccessService::class)->operableAccounts($user, $businessId);
 
         $systemPrompt = $this->buildSystemPrompt($accounts);
         $userMessage  = $this->buildUserMessage($validated);
@@ -212,8 +222,9 @@ class AiExtractionController extends Controller
         }
 
         if ($validated['field'] === 'account_id') {
-            $ownsAccount = $user->accounts()->where('accounts.id', $validated['value'])->exists();
-            if (!$ownsAccount) {
+            $account = \App\Models\Entities\Account::find($validated['value']);
+            $canOperate = $account && app(AccountAccessService::class)->canOperate($user, $account);
+            if (!$canOperate) {
                 return response()->json(['error' => 'Cuenta inválida'], 422);
             }
         }

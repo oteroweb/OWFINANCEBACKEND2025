@@ -11,6 +11,11 @@ class TransactionObserver
     {
         // No-op on created: the controller recalculates balances after creating payment transactions.
         // Leaving this empty avoids applying outdated amount-based deltas.
+        try {
+            app(\App\Services\AI\AiUserContextService::class)->forgetForTransaction($transaction);
+        } catch (\Throwable $e) {
+            // ignore
+        }
     }
 
     public function updated(Transaction $transaction): void

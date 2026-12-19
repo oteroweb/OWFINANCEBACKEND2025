@@ -40,6 +40,7 @@ class TransactionRatePrecedenceTest extends TestCase
         $currency = Currency::factory()->create(['code' => 'VES']);
         $type = TransactionType::factory()->create(['slug' => 'expense']);
         $account = Account::factory()->create(['currency_id' => $currency->id]);
+        $this->attachOwnedAccount($account, $this->user);
         return [$account, $currency, $type];
     }
 

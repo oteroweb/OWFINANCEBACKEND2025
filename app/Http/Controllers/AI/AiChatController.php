@@ -6,9 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\Entities\AiConversation;
 use App\Models\Entities\AiConversationMessage;
 use App\Models\Entities\AiUsageLog;
+use App\Models\Entities\Business;
 use App\Services\AI\AiProviderFactory;
+use App\Services\AI\AiUserContextService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -35,14 +36,22 @@ class AiChatController extends Controller
      * POST /api/v1/ai/chat
      * Body: { message: string, conversation_id?: int }
      */
-    public function chat(Request $request): StreamedResponse
+    public function chat(Request $request): StreamedResponse|\Illuminate\Http\JsonResponse
     {
         $validated = $request->validate([
             'message'         => 'required|string|max:2000',
             'conversation_id' => 'nullable|integer|exists:ai_conversations,id',
+            'business_id'     => 'nullable|integer|exists:businesses,id',
         ]);
 
         $user = $request->user();
+        $businessId = isset($validated['business_id']) ? (int) $validated['business_id'] : null;
+        if ($businessId) {
+            $business = Business::find($businessId);
+            if (!$business || $user->cannot('view', $business)) {
+                return response()->json(['error' => 'Forbidden'], 403);
+            }
+        }
 
         // Get or create conversation
         $conversation = ($validated['conversation_id'] ?? null)
@@ -62,8 +71,9 @@ class AiChatController extends Controller
             ->reverse()
             ->values();
 
-        // Get user context from cache
-        $userContext = Cache::get("ai_user_context_{$user->id}", []);
+        // Reconstruir el contexto en el servidor aunque la caché esté vacía
+        // (el frontend no llama a GET /ai/user-context antes del chat).
+        $userContext = app(AiUserContextService::class)->remember($user, $businessId);
 
         // Build system prompt with user context
         $systemPrompt = $this->buildAdvisorSystemPrompt($user, $userContext);
@@ -317,14 +327,47 @@ class AiChatController extends Controller
         $today = now()->toDateString();
         $month = now()->format('F Y');
 
-        $totalBalance  = number_format($context['total_balance'] ?? 0, 2);
-        $monthExpenses = number_format($context['current_month_summary']['total_expenses'] ?? 0, 2);
-        $monthIncomes  = number_format($context['current_month_summary']['total_incomes'] ?? 0, 2);
-        $monthNet      = number_format($context['current_month_summary']['net'] ?? 0, 2);
+        $currency = $context['user']['currency']
+            ?? $context['ai_preferences']['preferred_currency']
+            ?? optional($user->currency)->code
+            ?? 'USD';
+        $money = fn ($amount) => $currency . ' ' . number_format((float) $amount, 2);
+
+        $totalBalance  = $money($context['total_balance'] ?? 0);
+        $monthExpenses = $money($context['current_month_summary']['total_expenses'] ?? 0);
+        $monthIncomes  = $money($context['current_month_summary']['total_incomes'] ?? 0);
+        $monthNet      = $money($context['current_month_summary']['net'] ?? 0);
 
         $topCats = collect($context['top_categories_this_month'] ?? [])->map(
-            fn($c) => "- {$c['category_name']}: \${$c['total']}"
+            fn($c) => "- {$c['category_name']}: " . $money($c['total'] ?? 0)
         )->join("\n") ?: "Sin datos";
+
+        $accountLines = collect($context['accounts'] ?? [])->map(function ($a) use ($money) {
+            $accCurrency = $a['currency'] ?? '';
+            $balance = isset($a['balance']) ? number_format((float) $a['balance'], 2) : '0.00';
+            return "- {$a['name']}: {$balance} {$accCurrency}";
+        })->join("\n") ?: "Sin cuentas";
+
+        $recentLines = collect($context['recent_transactions'] ?? [])->map(function ($t) use ($money) {
+            $date = $t['date'] ?? '';
+            $desc = $t['description'] ?? 'Movimiento';
+            $cat  = $t['category'] ?? $t['merchant'] ?? 'Sin categoría';
+            $acc  = $t['account'] ?? '';
+            $type = $t['type'] ?? '';
+            return "- {$date} | {$type} | {$desc} | {$cat} | {$acc} | " . $money($t['amount'] ?? 0);
+        })->join("\n") ?: "Sin movimientos recientes";
+
+        $debtLines = collect($context['debts'] ?? [])->map(function ($d) use ($money) {
+            $due = $d['next_due_date'] ?? 'sin fecha';
+            return "- {$d['name']}: saldo " . $money($d['balance'] ?? 0) . " | próximo pago {$due} | estado " . ($d['status'] ?? '');
+        })->join("\n");
+        $debtBlock = $debtLines !== '' ? "\nDEUDAS ACTIVAS:\n{$debtLines}\n" : '';
+
+        $dreamLines = collect($context['dreams'] ?? [])->map(function ($d) use ($money) {
+            $pct = $d['progress'] ?? 0;
+            return "- {$d['name']}: " . $money($d['saved_amount'] ?? 0) . " / " . $money($d['target_amount'] ?? 0) . " ({$pct}%)";
+        })->join("\n");
+        $dreamBlock = $dreamLines !== '' ? "\nSUEÑOS / METAS ACTIVAS:\n{$dreamLines}\n" : '';
 
         // OWF-063: usar el nombre personalizado del asesor si el usuario lo configuró.
         $advisorName = $context['ai_preferences']['advisor_name'] ?? 'Asesor IA';
@@ -351,11 +394,12 @@ class AiChatController extends Controller
 
         // OWF-063: inyectar los cántaros activos con su propósito (description), de modo que
         // el asesor conecte sus consejos al "para qué" de cada cántaro. (corrige OWF-049)
-        $jarsLines = collect($context['jars_context'] ?? [])->map(function ($j) {
+        $jarsLines = collect($context['jars_context'] ?? [])->map(function ($j) use ($money) {
             $label = $j['name'] ?? 'Cántaro';
             $pct   = isset($j['percent']) ? " ({$j['percent']}%)" : '';
+            $bal   = array_key_exists('balance', $j) && $j['balance'] !== null ? ' | saldo ' . $money($j['balance']) : '';
             $desc  = isset($j['description']) && $j['description'] !== '' ? " — {$j['description']}" : '';
-            return "- {$label}{$pct}{$desc}";
+            return "- {$label}{$pct}{$bal}{$desc}";
         })->join("\n");
         $jarsBlock = $jarsLines !== ''
             ? "\nCÁNTAROS DEL USUARIO (con su propósito):\n{$jarsLines}\n"
@@ -390,12 +434,16 @@ Cuando detectes que te están preguntando algo FUERA de tu alcance financiero:
 → Responde con un mensaje amable pero firme recordando tu propósito.
 → NO respondas la pregunta, NO des la información solicitada.
 
-CONTEXTO FINANCIERO (actualizado hoy {$today}):
-- Balance total cuentas: \${$totalBalance}
-- {$month}: Gastos \${$monthExpenses} | Ingresos \${$monthIncomes} | Neto \${$monthNet}
+CONTEXTO FINANCIERO (actualizado hoy {$today}, moneda {$currency}):
+- Balance total cuentas: {$totalBalance}
+- {$month}: Gastos {$monthExpenses} | Ingresos {$monthIncomes} | Neto {$monthNet}
+- Saldos por cuenta:
+{$accountLines}
+- Últimas transacciones:
+{$recentLines}
 - Top categorías de gasto este mes:
 {$topCats}
-{$profileBlock}{$jarsBlock}
+{$debtBlock}{$dreamBlock}{$profileBlock}{$jarsBlock}
 INSTRUCCIONES:
 - Responde siempre en español, de forma concisa y útil
 - Basa tus análisis en los datos financieros reales del usuario

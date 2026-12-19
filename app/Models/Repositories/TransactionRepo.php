@@ -49,12 +49,11 @@ class TransactionRepo {
 
         $businessScoped = $this->applyBusinessScope($query, $params);
 
-        // Restricción por usuario autenticado (no admin)
-        if ($authUser && method_exists($authUser,'isAdmin') && !$authUser->isAdmin() && !$businessScoped && !app()->environment('testing')) {
-            $allowedAccountIds = $authUser->accounts()->pluck('accounts.id')->all();
+        // Restricción por usuario autenticado (no admin). view_balance no ve movimientos.
+        if ($authUser && method_exists($authUser,'isAdmin') && !$authUser->isAdmin() && !$businessScoped) {
+            $allowedAccountIds = app(\App\Services\AccountAccessService::class)
+                ->viewableTransactionAccountIds($authUser);
             if (!empty($allowedAccountIds)) {
-                // Permitir transacciones que pertenezcan a cuentas del usuario
-                // ya sea por account_id directo o por payment_transactions.account_id
                 $query->where(function($q) use ($allowedAccountIds) {
                                         $q->whereIn('account_id', $allowedAccountIds)
                                             ->orWhereHas('paymentTransactions', function($p) use ($allowedAccountIds) {
@@ -62,10 +61,8 @@ class TransactionRepo {
                                             });
                 });
             } else {
-                // No cuentas asociadas => forzar resultado vacío
                 $query->whereRaw('1=0');
             }
-            // Excluir transacciones sin usuario asignado
             $query->whereNotNull('user_id');
         }
 
@@ -286,8 +283,9 @@ class TransactionRepo {
 
         $businessScoped = $this->applyBusinessScope($query, $params);
 
-        if ($authUser && method_exists($authUser,'isAdmin') && !$authUser->isAdmin() && !$businessScoped && !app()->environment('testing')) {
-            $allowedAccountIds = $authUser->accounts()->pluck('accounts.id')->all();
+        if ($authUser && method_exists($authUser,'isAdmin') && !$authUser->isAdmin() && !$businessScoped) {
+            $allowedAccountIds = app(\App\Services\AccountAccessService::class)
+                ->viewableTransactionAccountIds($authUser);
             if (!empty($allowedAccountIds)) {
                 $query->where(function($q) use ($allowedAccountIds) {
                     $q->whereIn('account_id', $allowedAccountIds)
@@ -516,12 +514,28 @@ class TransactionRepo {
         $transaction->save();
         return $transaction;
     }
-    public function withTrashed($sortBy = 'date', $descending = false) {
+    public function withTrashed($sortBy = 'date', $descending = false, $authUser = null) {
         $direction = filter_var($descending, FILTER_VALIDATE_BOOLEAN) ? 'desc' : 'asc';
-        return Transaction::withTrashed()
+        $query = Transaction::withTrashed()
             ->with(['provider', 'rate', 'user', 'account', 'transactionType','category'])
-            ->orderBy($sortBy, $direction)
-            ->get();
+            ->whereNull('transactions.business_id');
+
+        if ($authUser && method_exists($authUser, 'isAdmin') && !$authUser->isAdmin()) {
+            $allowedAccountIds = app(\App\Services\AccountAccessService::class)
+                ->viewableTransactionAccountIds($authUser);
+            if (!empty($allowedAccountIds)) {
+                $query->where(function ($q) use ($allowedAccountIds) {
+                    $q->whereIn('account_id', $allowedAccountIds)
+                        ->orWhereHas('paymentTransactions', function ($p) use ($allowedAccountIds) {
+                            $p->whereIn('account_id', $allowedAccountIds);
+                        });
+                });
+            } else {
+                $query->whereRaw('1=0');
+            }
+        }
+
+        return $query->orderBy($sortBy, $direction)->get();
     }
 
     /**

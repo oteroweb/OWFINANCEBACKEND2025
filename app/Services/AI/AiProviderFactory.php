@@ -58,6 +58,10 @@ class AiProviderFactory
      */
     public static function makeWithRuntimeFallback(string $feature): AiProviderInterface
     {
+        if (app()->bound('ai.provider.override')) {
+            return app('ai.provider.override');
+        }
+
         $primary  = config("ai.features.{$feature}", 'opencode-go');
         $fallback = array_filter(
             array_map('trim', explode(',', config("ai.features.{$feature}_fallback", ''))),

@@ -196,6 +196,10 @@ class AccountController extends Controller
                 $account->load(['users']);
             }
 
+            try {
+                app(\App\Services\AI\AiUserContextService::class)->forgetForAccount($account);
+            } catch (\Throwable $e) { Log::error($e); }
+
             $response = [
                 'status'  => 'OK',
                 'code'    => 200,
@@ -853,6 +857,9 @@ class AccountController extends Controller
             ],
         ]);
 
+        app(\App\Services\AI\AiUserContextService::class)->forgetForUser($authUserId);
+        app(\App\Services\AI\AiUserContextService::class)->forgetForUser($targetUserId);
+
         return response()->json([
             'status'  => 'OK',
             'code'    => 200,
@@ -883,6 +890,9 @@ class AccountController extends Controller
         }
 
         $account->users()->detach((int) $userId);
+
+        app(\App\Services\AI\AiUserContextService::class)->forgetForUser((int) $request->user()->id);
+        app(\App\Services\AI\AiUserContextService::class)->forgetForUser((int) $userId);
 
         return response()->json(['status' => 'OK', 'code' => 200, 'message' => 'Acceso revocado correctamente.'], 200);
     }

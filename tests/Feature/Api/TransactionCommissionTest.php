@@ -15,6 +15,7 @@ class TransactionCommissionTest extends TestCase
     public function test_create_with_commission_persists_own_fields(): void
     {
         $account = Account::factory()->create();
+        $this->attachOwnedAccount($account);
         $type = TransactionType::factory()->create(['slug' => 'expense']);
 
         $data = [
@@ -58,6 +59,7 @@ class TransactionCommissionTest extends TestCase
     public function test_create_without_commission_leaves_fields_null(): void
     {
         $account = Account::factory()->create();
+        $this->attachOwnedAccount($account);
         $type = TransactionType::factory()->create(['slug' => 'expense']);
 
         $data = [
@@ -88,6 +90,7 @@ class TransactionCommissionTest extends TestCase
     public function test_edit_without_change_keeps_commission_and_amount_identical(): void
     {
         $account = Account::factory()->create();
+        $this->attachOwnedAccount($account);
         $type = TransactionType::factory()->create(['slug' => 'expense']);
 
         $createData = [
@@ -132,6 +135,7 @@ class TransactionCommissionTest extends TestCase
     public function test_update_can_change_commission_fields(): void
     {
         $account = Account::factory()->create();
+        $this->attachOwnedAccount($account);
         $type = TransactionType::factory()->create(['slug' => 'expense']);
 
         $createData = [

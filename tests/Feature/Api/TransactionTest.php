@@ -15,6 +15,7 @@ class TransactionTest extends TestCase
     public function test_transaction_crud_flow()
     {
         $account = Account::factory()->create();
+        $this->attachOwnedAccount($account);
         $type = TransactionType::factory()->create(['slug' => 'income']);
         $data = [
             'account_id' => $account->id,
@@ -54,8 +55,9 @@ class TransactionTest extends TestCase
     public function test_get_all_active_transactions()
     {
         $account = Account::factory()->create();
-        $active = Transaction::factory()->create(['account_id' => $account->id, 'active' => 1]);
-        $inactive = Transaction::factory()->create(['account_id' => $account->id, 'active' => 0]);
+        $this->attachOwnedAccount($account);
+        $active = Transaction::factory()->create(['account_id' => $account->id, 'user_id' => $this->authUser->id, 'active' => 1]);
+        $inactive = Transaction::factory()->create(['account_id' => $account->id, 'user_id' => $this->authUser->id, 'active' => 0]);
         $response = $this->getJson('/api/v1/transactions/active');
         $response->assertStatus(200);
         $ids = collect($response->json('data'))->pluck('id');
@@ -66,7 +68,8 @@ class TransactionTest extends TestCase
     public function test_get_transactions_with_trashed()
     {
         $account = Account::factory()->create();
-        $transaction = Transaction::factory()->create(['account_id' => $account->id]);
+        $this->attachOwnedAccount($account);
+        $transaction = Transaction::factory()->create(['account_id' => $account->id, 'user_id' => $this->authUser->id]);
         $transaction->delete();
         $response = $this->getJson('/api/v1/transactions/all');
         $response->assertStatus(200);
@@ -77,7 +80,8 @@ class TransactionTest extends TestCase
     public function test_change_status_transaction()
     {
         $account = Account::factory()->create();
-        $transaction = Transaction::factory()->create(['account_id' => $account->id, 'active' => 1]);
+        $this->attachOwnedAccount($account);
+        $transaction = Transaction::factory()->create(['account_id' => $account->id, 'user_id' => $this->authUser->id, 'active' => 1]);
         $response = $this->patchJson('/api/v1/transactions/' . $transaction->id . '/status');
         $response->assertStatus(200);
         $transaction->refresh();

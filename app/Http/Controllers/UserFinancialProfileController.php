@@ -6,7 +6,6 @@ use App\Models\Entities\AiUserSetting;
 use App\Models\Entities\Jar;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 
 class UserFinancialProfileController extends Controller
@@ -55,7 +54,7 @@ class UserFinancialProfileController extends Controller
         $setting = AiUserSetting::firstOrCreate(['user_id' => $user->id]);
         $setting->fill($validated)->save();
 
-        Cache::forget("ai_user_context_{$user->id}");
+        app(\App\Services\AI\AiUserContextService::class)->forgetForUser($user->id);
 
         return response()->json([
             'data'    => $this->formatProfile($setting),
@@ -88,7 +87,7 @@ class UserFinancialProfileController extends Controller
             $updated[] = ['id' => $jar->id, 'name' => $jar->name, 'description' => $jar->description];
         }
 
-        Cache::forget("ai_user_context_{$user->id}");
+        app(\App\Services\AI\AiUserContextService::class)->forgetForUser($user->id);
 
         return response()->json([
             'data'    => $updated,
