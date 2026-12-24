@@ -131,7 +131,9 @@ class AiExtractionController extends Controller
         // falta ningún campo, el frontend guarda inmediato sin pasar por la revisión
         // editable. Detectado acá (no en el frontend) para que sea la fuente de verdad,
         // sin depender de que el cliente tenga la lógica actualizada.
-        $directCreate = empty($missingFields) && $this->detectDirectCreateCommand($validated['input'] ?? '');
+        $directCreate = $validated['source'] !== 'ocr'
+            && empty($missingFields)
+            && $this->detectDirectCreateCommand($validated['input'] ?? '');
 
         $processingMs = now()->valueOf() - $startMs;
 
